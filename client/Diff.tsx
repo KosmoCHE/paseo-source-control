@@ -305,16 +305,16 @@ function Lines({ found, sideBySide, collapse }: LinesProps) {
     if (ready) list.current?.scrollToOffset({ offset: starts[start], animated: false });
   }, [ready]);
   const scrollTo = useCallback((offset: number) => list.current?.scrollToOffset({ offset: Math.max(0, offset), animated: false }), []);
-  const previousLayout = useRef({ font, starts, items, horizontal });
+  const previousLayout = useRef({ font, starts, items });
   useLayoutEffect(() => {
     const previous = previousLayout.current;
-    previousLayout.current = { font, starts, items, horizontal };
-    if (ready && (previous.font !== font || previous.horizontal !== horizontal) && previous.items === items && previous.starts[previous.starts.length - 1] > 0) {
+    previousLayout.current = { font, starts, items };
+    if (ready && previous.font !== font && previous.items === items && previous.starts[previous.starts.length - 1] > 0) {
       measures.scrolled = reflowOffset(previous.starts, starts, measures.scrolled);
       scrollTo(measures.scrolled);
       measures.changed?.();
     }
-  }, [ready, font, starts, items, horizontal, measures, scrollTo]);
+  }, [ready, font, starts, items, measures, scrollTo]);
   const scrollBy = (delta: number) => {
     measures.scrolled += delta; // at once: the next move may come before the scroll is told
     list.current?.scrollToOffset({ offset: measures.scrolled, animated: false });
@@ -393,13 +393,10 @@ function Lines({ found, sideBySide, collapse }: LinesProps) {
           measures.changed?.();
         }}
       >
-        {horizontal && body ? (
-          <ScrollView horizontal style={{ flex: 1 }}>
-            <View style={{ width }}>{body}</View>
-          </ScrollView>
-        ) : (
-          body
-        )}
+        {/* Keep this parent when the font changes: remounting the list would also repeat its initial scroll. */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={horizontal} style={{ flex: 1 }} contentContainerStyle={{ width }}>
+          {body}
+        </ScrollView>
         {shapes && ruler && <OverviewRuler starts={starts} after={after} spans={spans} measures={measures} colours={colours.ruler} scrollTo={scrollTo} />}
       </View>
     </>
