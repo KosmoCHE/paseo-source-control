@@ -1,17 +1,19 @@
 // The browser preview: the Source Control panel as a sidebar, the diff tab beside it.
 //
-// Address parameters: cwd (the repository), theme=light, compact, width (of the sidebar),
+// Address parameters: cwd (the repository), theme=light, compact, width (of the sidebar), settings (show the settings toggle),
 // and three that act once what they name appears, which is how a screenshot reaches a state
 // behind them: press, a "|"-separated list of buttons to click in turn; drag, a divider and
 // how far down to pull it ("Resize Changes:120"); hover, a button to rest the pointer on.
 
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { View } from "react-native";
 import { DiffPanel } from "../client/Diff";
 import { bindDiffTab } from "../client/diffTab";
 import { Panel } from "../client/Panel";
+import { DiffSettings } from "../client/Settings";
 
 const params = new URLSearchParams(location.search);
 
@@ -53,14 +55,47 @@ const props: PluginWorkspacePanelProps = {
 
 bindDiffTab(() => {}); // the diff tab is always on screen here
 
+function SettingsLauncher() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <div style={{ padding: 4 }}>
+      <button
+        type="button"
+        title="Open plugin settings"
+        onClick={() => {
+          setOpen(true);
+          dialog.current!.showModal();
+        }}
+      >
+        Plugin settings
+      </button>
+      <dialog
+        ref={dialog}
+        aria-label="Plugin settings"
+        onClose={() => setOpen(false)}
+        style={{ background: props.theme.colors.surface0, color: props.theme.colors.foreground, borderColor: props.theme.colors.border, width: 460, maxWidth: "80vw" }}
+      >
+        <button type="button" title="Close plugin settings" onClick={() => dialog.current!.close()}>
+          Close
+        </button>
+        {open && <DiffSettings {...props} />}
+      </dialog>
+    </div>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={new QueryClient()}>
-    <View style={{ flex: 1, flexDirection: "row", backgroundColor: props.theme.colors.surface0 }}>
-      <View style={{ width: Number(params.get("width") ?? 380), borderRightWidth: 1, borderColor: props.theme.colors.border }}>
-        <Panel {...props} />
-      </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <DiffPanel {...props} />
+    <View style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }}>
+      {params.has("settings") && <SettingsLauncher />}
+      <View style={{ flex: 1, flexDirection: "row" }}>
+        <View style={{ width: Number(params.get("width") ?? 380), borderRightWidth: 1, borderColor: props.theme.colors.border }}>
+          <Panel {...props} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <DiffPanel {...props} />
+        </View>
       </View>
     </View>
   </QueryClientProvider>,

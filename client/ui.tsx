@@ -2,6 +2,7 @@
 // where the theme has no match: the graph's upstream and base branches, and the shadow under kept rows.
 
 import type { PluginHostProps } from "@getpaseo/plugin/client";
+import type { DiffAppearance } from "../shared/settings";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
@@ -16,8 +17,7 @@ export const HostProvider = HostContext.Provider;
 
 /**
  * Paseo's code font before "Code font" is set in its settings, which plugins are not told: on the web its default font
- * stack. Native apps take one font name, not a list. Code is 16px, chosen for this panel while Paseo's "Code size" is
- * not told to plugins either; its lines are 1.5 times that, as Paseo's diffs and VS Code's editor on macOS have them.
+ * stack. Native apps take one font name, not a list.
  */
 const MONO = { ios: "Menlo", android: "monospace", web: "SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace" };
 const CODE_SIZE = 16;
@@ -27,17 +27,19 @@ export function useHost() {
   const host = useContext(HostContext);
   if (!host) throw new Error("useHost needs a HostProvider above it");
   const { compact, platform } = host.layout;
-  const code = useMemo(() => codeFont(platform), [platform]);
-  return { host, c: host.theme.colors, compact, platform, mono: MONO[platform], code, text: compact ? 15 : 13, small: compact ? 12 : 11, row: compact ? 34 : 24 };
+  return { host, c: host.theme.colors, compact, platform, mono: MONO[platform], text: compact ? 15 : 13, small: compact ? 12 : 11, row: compact ? 34 : 24 };
 }
 
 /**
  * Code as the diff draws it. Paseo smooths all its text thinner (`-webkit-font-smoothing: antialiased` on its page);
  * code is drawn as VS Code draws it by default, its `workbench.fontAliasing` left at `default`.
  */
-function codeFont(platform: Host["layout"]["platform"]) {
-  const smoothing = platform === "web" ? ({ WebkitFontSmoothing: "auto" } as unknown as TextStyle) : {};
-  return { fontFamily: MONO[platform], fontSize: CODE_SIZE, lineHeight: Math.round(CODE_SIZE * 1.5), ...smoothing };
+export function codeFont(platform: Host["layout"]["platform"], appearance: DiffAppearance) {
+  const custom = appearance.fontFamily;
+  const fontFamily = custom === null ? MONO[platform] : platform === "web" ? `"${custom}"` : custom;
+  const fontSize = appearance.fontSize ?? CODE_SIZE;
+  const smoothing = platform === "web" ? ({ WebkitFontSmoothing: "auto" } as const) : {};
+  return { fontFamily, fontSize, lineHeight: Math.round(fontSize * 1.5), ...smoothing };
 }
 
 interface TProps {

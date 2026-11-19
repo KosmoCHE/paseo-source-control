@@ -11,7 +11,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const pages = { "/": ["index.html", "text/html"], "/preview.js": ["dist/preview.js", "text/javascript"] };
 
 const handlers = new Map();
-contribute({ handle: (contract, handler) => handlers.set(contract.name, { contract, handler }) });
+contribute({
+  handle: (contract, handler) => handlers.set(contract.name, { contract, handler }),
+  registerSettings() {}, // The preview keeps settings in the page, not on the daemon.
+});
 
 async function body(request) {
   const chunks = [];

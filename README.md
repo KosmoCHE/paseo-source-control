@@ -20,7 +20,7 @@ npm install
 paseo plugin install "$(pwd)"
 ```
 
-Open a workspace: **Source Control** is available as an explorer tab and as a workspace tab.
+Open a workspace: **Source Control** is available as an explorer tab and as a workspace tab. To change the diff's code font or size, open **Settings → Plugins → Source Control**.
 
 ## Which repositories are listed
 
