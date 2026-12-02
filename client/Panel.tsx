@@ -3,19 +3,21 @@
 // put and scrolls on its own under it, and the lines between them drag.
 
 import type { PluginTab, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { useRpc, useTabState, useWorkspace } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, useTabState, useWorkspace } from "@getpaseo/plugin/client";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FlatList, Pressable, View } from "react-native";
 import { z } from "zod";
-import { logRpc, repositoriesRpc, scopeSchema } from "../shared/git";
+import { graphSettings } from "../shared/settings";
+import { graphViewSchema, logRpc, repositoriesRpc, scopeSchema } from "../shared/git";
 import type { Commit, Repository, Scope } from "../shared/git";
 import { Changes } from "./Changes";
 import * as codicon from "./codicons";
 import { AutoFetch, key, useStatus } from "./git";
 import { CommitItem, GraphActions } from "./Graph";
 import type { Followed } from "./Graph";
+import { repositoryScopes } from "./graphScope";
 import { layout as lanes } from "./lanes";
 import { FileOpener } from "./openFile";
 import { withPending } from "./pending";
@@ -27,14 +29,15 @@ const PAGE = 200; // commits read at first, and added by each "Load more"
 const NONE: Commit[] = [];
 
 const viewSchema = z.object({
-  scope: scopeSchema,
+  scope: graphViewSchema.nullable().default(null), // the legacy tab-wide filter
+  scopes: z.record(z.string(), scopeSchema).nullable().default(null), // VS Code's history filter is per repository
   folded: z.array(z.string()), // the titles of the folded sections, and "group:<title>" for the folded groups of changes
   selected: z.string().nullable(), // a repository's root; null: the first one
   parent: z.boolean(), // the repository above the workspace's folder was asked for
   sizes: sizesSchema,
 });
 type ViewState = z.infer<typeof viewSchema>;
-const VIEW: ViewState = { scope: "all", folded: [], selected: null, parent: false, sizes: { changes: null } };
+const VIEW: ViewState = { scope: null, scopes: {}, folded: [], selected: null, parent: false, sizes: { changes: null } };
 
 export function Panel({ theme, layout, workspaceId, tab }: PluginWorkspacePanelProps) {
   const directory = useWorkspace(workspaceId, (workspace) => workspace.directory);
@@ -51,27 +54,31 @@ export function Panel({ theme, layout, workspaceId, tab }: PluginWorkspacePanelP
 /** Lists the repositories of the workspace's folder and shows the selected one. */
 function Workspace({ directory, workspaceId, tab }: { directory: string; workspaceId: string; tab: PluginTab }) {
   const { c } = useHost();
-  const [view, setView] = useTabState(tab, viewSchema, VIEW);
+  const defaults = useSettings(graphSettings);
+  const [saved, setView] = useTabState(tab, viewSchema, VIEW);
   const read = useRpc(repositoriesRpc);
   const queries = useQueryClient();
   const found = useQuery({ queryKey: key("repositories", directory), queryFn: () => read({ cwd: directory }), refetchInterval: 10_000 });
   if (!found.data) return found.error ? <Notice failed>{found.error.message}</Notice> : <Loading />;
 
   const { parent } = found.data;
-  const list: Repository[] = view.parent && parent ? [...found.data.repositories, parent] : found.data.repositories;
+  const list: Repository[] = saved.parent && parent ? [...found.data.repositories, parent] : found.data.repositories;
   if (!list.length)
     return (
       <View>
         <Notice>No git repository in this folder.</Notice>
         {parent && (
-          <Pressable accessibilityRole="button" onPress={() => setView({ ...view, parent: true })} style={{ paddingHorizontal: 12 }}>
+          <Pressable accessibilityRole="button" onPress={() => setView({ ...saved, parent: true })} style={{ paddingHorizontal: 12 }}>
             <T color={c.accent}>{`Open ${parent.name}, the repository this folder is in`}</T>
           </Pressable>
         )}
       </View>
     );
-  const selected = list.find((repository) => repository.root === view.selected) ?? list[0];
+  const selected = list.find((repository) => repository.root === saved.selected) ?? list[0];
   const cwd = selected.root;
+  const view = { ...saved, scope: null, scopes: repositoryScopes(saved.scopes, saved.scope, saved.selected ?? cwd) };
+  const scope = view.scopes[cwd] ?? (defaults.status === "ready" ? defaults.values.defaultView : null);
+  const setScope = (next: Scope) => setView({ ...view, scopes: { ...view.scopes, [cwd]: next } });
   const fold = (title: string) => setView({ ...view, folded: toggle(view.folded, title) });
   const section = (title: string) => ({ title, folded: view.folded.includes(title), onFold: () => fold(title) });
   const folded = { repositories: view.folded.includes("Repositories"), changes: view.folded.includes("Changes"), graph: view.folded.includes("Graph") };
@@ -95,8 +102,16 @@ function Workspace({ directory, workspaceId, tab }: { directory: string; workspa
         }}
         graph={{
           ...section("Graph"),
-          actions: <GraphActions cwd={cwd} scope={view.scope} onScope={(scope) => setView({ ...view, scope })} />,
-          body: !folded.graph && <History key={cwd} cwd={cwd} workspaceId={workspaceId} scope={view.scope} />,
+          actions: scope && <GraphActions cwd={cwd} scope={scope} onScope={setScope} />,
+          body:
+            !folded.graph &&
+            (scope ? (
+              <History key={JSON.stringify([cwd, scope])} cwd={cwd} workspaceId={workspaceId} scope={scope} onScope={setScope} />
+            ) : "error" in defaults ? (
+              <Notice failed>{defaults.error}</Notice>
+            ) : (
+              <Loading />
+            )),
         }}
       />
     </>
@@ -116,7 +131,7 @@ function WorkingTree({ cwd, workspaceId, folded, onFold }: { cwd: string; worksp
 }
 
 /** The selected repository's commit graph. It is not there while the graph is folded, and reads no history then. */
-function History({ cwd, workspaceId, scope }: { cwd: string; workspaceId: string; scope: Scope }) {
+function History({ cwd, workspaceId, scope, onScope }: { cwd: string; workspaceId: string; scope: Scope; onScope: (scope: Scope) => void }) {
   const { c, row } = useHost();
   const [limit, setLimit] = useState(PAGE);
   const [open, setOpen] = useState<string | null>(null); // the commit whose details show
@@ -126,9 +141,14 @@ function History({ cwd, workspaceId, scope }: { cwd: string; workspaceId: string
     // The history is read again whenever HEAD or any ref has moved.
     queryKey: key("log", cwd, scope, limit, status?.head, status?.branch, status?.refs),
     queryFn: () => read({ cwd, scope, limit }),
-    enabled: Boolean(status?.head),
+    enabled: Boolean(status),
     placeholderData: keepPreviousData,
   });
+  const resolved = history.data?.scope;
+  useEffect(() => {
+    // As in VS Code, forget refs deleted since the selection was saved; with none left return to Auto.
+    if (!history.isPlaceholderData && Array.isArray(scope) && resolved && (!Array.isArray(resolved) || resolved.length !== scope.length)) onScope(resolved);
+  }, [scope, resolved, history.isPlaceholderData, onScope]);
   const commits = history.data?.commits ?? NONE;
   const sync = history.data?.sync ?? null;
   const branch = status?.branch ?? status?.head?.slice(0, 7) ?? "";
@@ -136,7 +156,7 @@ function History({ cwd, workspaceId, scope }: { cwd: string; workspaceId: string
   // As in VS Code, the changes to pull and to push get a row each, from where the branch and its upstream parted.
   const rows = useMemo(() => withPending(commits, sync, { branch, upstream }), [commits, sync, branch, upstream]);
   const rails = useMemo(() => lanes(rows), [rows]);
-  const followed = useMemo<Followed>(() => ({ upstream: status?.upstream ?? null, base: status?.base ?? null, all: scope === "all" }), [status?.upstream, status?.base, scope]);
+  const followed = useMemo<Followed>(() => ({ upstream: status?.upstream ?? null, base: status?.base ?? null, scope }), [status?.upstream, status?.base, scope]);
   const extra = useMemo(() => ({ open, followed }), [open, followed]); // what the rows show besides the commits
   if (!status) return null;
   return (
@@ -159,10 +179,10 @@ function History({ cwd, workspaceId, scope }: { cwd: string; workspaceId: string
       ListFooterComponent={
         history.error ? (
           <Notice failed>{history.error.message}</Notice>
-        ) : status.head === null ? (
-          <Notice>No commits yet.</Notice>
         ) : !history.data ? (
           <Loading />
+        ) : !commits.length ? (
+          <Notice>No commits yet.</Notice>
         ) : history.data.more ? (
           <Pressable accessibilityRole="button" onPress={() => setLimit(limit + PAGE)} style={{ height: row + 8, alignItems: "center", justifyContent: "center" }}>
             <T color={c.accent}>{history.isPlaceholderData ? "Loading…" : "Load more"}</T>

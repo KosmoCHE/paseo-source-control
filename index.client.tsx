@@ -2,8 +2,10 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { DiffPanel } from "./client/Diff";
 import { bindDiffTab } from "./client/diffTab";
 import { Panel } from "./client/Panel";
+import { PluginSettings } from "./client/Settings";
 
 export default function contribute(client: PluginClientContext) {
+  client.addSettingsScreen({ id: "diff", title: "Settings", icon: "Settings", Component: PluginSettings });
   client.addWorkspacePanel({
     id: "source-control",
     title: "Source Control",

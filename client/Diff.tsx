@@ -2,12 +2,12 @@
 // and within them the words that changed; the two versions face each other where the tab is wide enough.
 
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { FlatList, PanResponder, Pressable, Text, View } from "react-native";
+import { FlatList, PanResponder, Pressable, ScrollView, Text, View } from "react-native";
 import type { CellRendererProps, PressableStateCallbackType, TextStyle, ViewStyle } from "react-native";
 import { diffRpc } from "../shared/git";
 import type { DiffSource, FileChange, FileDiff } from "../shared/git";
@@ -17,6 +17,7 @@ import type { Cell, InlineRow, Marks, PairRow } from "./diffRows";
 import { useDiffRequest } from "./diffTab";
 import type { DiffRequest } from "./diffTab";
 import { key } from "./git";
+import { reflowOffset } from "./fontScroll";
 import { changeSpans, WIDTH } from "./overview";
 import { OverviewRuler } from "./OverviewRuler";
 import type { Measures } from "./OverviewRuler";
@@ -24,8 +25,9 @@ import { fileName } from "./tree";
 import { HostProvider, IconButton, isDark, Notice, PanelRoot, T, useHint, useHost } from "./ui";
 import { dragged, fold, folded, regions, reveal } from "./unchanged";
 import type { Hidden, Region, Revealed, Shown } from "./unchanged";
-import { tabColumns, wrap, wrapColumn } from "./wrap";
-import type { CharWidths } from "./wrap";
+import { TAB_SIZE, tabColumns, wrap, wrapColumn } from "./wrap";
+import { diffSettings, type DiffAppearance } from "../shared/settings";
+import { DiffFontProvider, useDiffFont, useMeasuredFont } from "./DiffFont";
 
 export function DiffPanel({ theme, layout, workspaceId, tab }: PluginWorkspacePanelProps) {
   const request = useDiffRequest(workspaceId);
@@ -86,7 +88,7 @@ function Diff({ request, collapse, onCollapse }: { request: DiffRequest; collaps
       ) : result.data.kind === "binary" ? (
         <Notice>The file is not displayed in the text editor because it is either binary or uses an unsupported text encoding.</Notice>
       ) : (
-        <Lines key={JSON.stringify(request)} found={result.data} sideBySide={width >= SIDE_BY_SIDE} collapse={collapse} />
+        <TypesetLines key={JSON.stringify(request)} found={result.data} sideBySide={width >= SIDE_BY_SIDE} collapse={collapse} />
       )}
     </View>
   );
@@ -144,15 +146,6 @@ const keyOf = (item: Item) =>
 const regionKey = ({ original, modified, length }: Region) => `${original}:${modified}:${length}`;
 
 /**
- * The code font as it is drawn: how wide its characters are, and how tall a row of it is. Both are measured: off the
- * web the system's text size scales them (allowFontScaling).
- */
-interface Font {
-  widths: CharWidths;
-  row: number;
-}
-
-/**
  * A line as it is drawn: where each row after the first starts, how many columns those rows are set in, how many
  * columns each tab takes by where it is, and how wide a column is.
  */
@@ -165,9 +158,38 @@ interface Cut {
 
 const noTabs = new Map<number, number>();
 
+type LinesProps = { found: Found; sideBySide: boolean; collapse: boolean };
+
+function TypesetLines(props: LinesProps) {
+  const settings = useSettings(diffSettings);
+  if (settings.status === "loading") return <Loading />;
+  if (settings.status !== "ready") return <Notice failed>{settings.error}</Notice>;
+  return <MeasuredLines {...props} appearance={settings.values} />;
+}
+
+function MeasuredLines({ appearance, ...props }: LinesProps & { appearance: DiffAppearance }) {
+  const { platform } = useHost();
+  const { probe, font, error } = useMeasuredFont(platform, appearance);
+  return (
+    <>
+      {probe}
+      {error ? (
+        <Notice failed>{error}</Notice>
+      ) : font ? (
+        <DiffFontProvider value={font}>
+          <Lines {...props} />
+        </DiffFontProvider>
+      ) : (
+        <Loading />
+      )}
+    </>
+  );
+}
+
 /** The lines, opened at the first change; unchanged ones folded while `collapse` is on; the overview ruler beside them. */
-function Lines({ found, sideBySide, collapse }: { found: Found; sideBySide: boolean; collapse: boolean }) {
-  const { code, compact, platform } = useHost();
+function Lines({ found, sideBySide, collapse }: LinesProps) {
+  const { compact, platform } = useHost();
+  const font = useDiffFont();
   const colours = useColours();
   const list = useRef<FlatList<Item>>(null);
   const rows: (FileRow | Row)[] = useMemo(
@@ -193,9 +215,7 @@ function Lines({ found, sideBySide, collapse }: { found: Found; sideBySide: bool
   // as VS Code's editors do by default (editor.scrollBeyondLastLine; viewLayout.ts). A region's bottom edge can then move
   // its bar up however short the diff.
   const [frame, setFrame] = useState({ width: 0, height: 0 });
-  const [font, setFont] = useState<Font | null>(null);
-  const unmeasured = font !== null && !(font.row > 0 && font.widths.half > 0 && font.widths.full > 0); // said, not drawn as nothing
-  const rowHeight = font?.row ?? 0; // known before anything below is drawn
+  const rowHeight = font.row;
   const after = Math.max(0, frame.height - rowHeight);
   useEffect(() => setOpened(new Map()), [collapse]);
   const items: Item[] = useMemo(
@@ -227,18 +247,25 @@ function Lines({ found, sideBySide, collapse }: { found: Found; sideBySide: bool
   // opens at the first change.
   const [start] = useState(() => Math.max(0, first - 3));
   const lines = found.kind === "file" ? found.lines.length : Math.max(found.original.length, found.modified.length);
-  const digits = code.fontSize * 0.6 * String(lines).length + 12; // a column wide enough for the last line's number
+  const digits = Math.ceil(font.widths.half * String(lines).length) + 12; // a column wide enough for the last line's number
   // VS Code draws the ruler beside every diff; a phone has no room for it.
   const ruler = found.kind === "diff" && !compact;
+
+  // Even at the largest font size, keep room for a full glyph or a tab beside the line numbers.
+  // Only when that minimum no longer fits does the code area scroll horizontally.
+  const available = frame.width - (ruler ? WIDTH : 0);
+  const minText = Math.ceil(Math.max(font.widths.full, TAB_SIZE * font.widths.half)) + 2;
+  const minimum = found.kind === "file" ? digits + minText : sideBySide ? 2 * (digits + font.indicator + minText) + 1 : 2 * digits + font.indicator + minText;
+  const width = Math.max(available, minimum);
+  const horizontal = width > available;
 
   // Where every line wraps, worked out before any is drawn, as VS Code works it out: every row's height is then known,
   // so the list opens at the first change at once and the ruler is to scale. Worked out for each line, not again as
   // regions open and fold; a folded region's row is the one row not among them.
   const shapes = useMemo(() => {
-    if (!font || unmeasured || !frame.width) return null;
+    if (!frame.width) return null;
     const { widths } = font;
-    const width = frame.width - (ruler ? WIDTH : 0);
-    const half = (width - 1) / 2 - digits - 16;
+    const half = (width - 1) / 2 - digits - font.indicator;
     const cut = (text: string, room: number): Cut => ({
       ...wrap(text, wrapColumn(room, widths), widths),
       tabs: text.includes("\t") ? tabColumns(text, widths) : noTabs,
@@ -251,12 +278,12 @@ function Lines({ found, sideBySide, collapse }: { found: Found; sideBySide: bool
           "file" in row
             ? [cut(row.file, width - digits)]
             : "kind" in row
-              ? [cut(row.text, width - digits * 2 - 16)]
+              ? [cut(row.text, width - digits * 2 - font.indicator)]
               : [row.left ? cut(row.left.text, half) : none, row.right ? cut(row.right.text, half) : none];
         return [keyOf(row), { cuts, height: font.row * Math.max(...cuts.map((cut) => cut.breaks.length + 1)) }];
       }),
     );
-  }, [rows, font, frame.width, ruler, digits]);
+  }, [rows, font, frame.width, width, digits]);
   const height = (item: Item) => shapes?.get(keyOf(item))?.height ?? BAR;
   // Where each row starts, and, last, where the last ends: told to the list and to the ruler.
   const starts = useMemo(() => {
@@ -278,6 +305,16 @@ function Lines({ found, sideBySide, collapse }: { found: Found; sideBySide: bool
     if (ready) list.current?.scrollToOffset({ offset: starts[start], animated: false });
   }, [ready]);
   const scrollTo = useCallback((offset: number) => list.current?.scrollToOffset({ offset: Math.max(0, offset), animated: false }), []);
+  const previousLayout = useRef({ font, starts, items });
+  useLayoutEffect(() => {
+    const previous = previousLayout.current;
+    previousLayout.current = { font, starts, items };
+    if (ready && previous.font !== font && previous.items === items && previous.starts[previous.starts.length - 1] > 0) {
+      measures.scrolled = reflowOffset(previous.starts, starts, measures.scrolled);
+      scrollTo(measures.scrolled);
+      measures.changed?.();
+    }
+  }, [ready, font, starts, items, measures, scrollTo]);
   const scrollBy = (delta: number) => {
     measures.scrolled += delta; // at once: the next move may come before the scroll is told
     list.current?.scrollToOffset({ offset: measures.scrolled, animated: false });
@@ -305,7 +342,7 @@ function Lines({ found, sideBySide, collapse }: { found: Found; sideBySide: bool
           region={region}
           shown={shown}
           height={lineHeight(region)}
-          gutter={sideBySide ? digits + 16 : digits * 2 + 16}
+          gutter={(sideBySide ? digits : digits * 2) + font.indicator}
           halves={sideBySide ? 2 : 1}
           open={(change, anchored) => open(item.hidden, change, anchored)}
         />
@@ -321,9 +358,30 @@ function Lines({ found, sideBySide, collapse }: { found: Found; sideBySide: bool
       <PairLine row={item} width={digits} revealed={revealed} onFold={onFold} selecting={selecting} cuts={cuts} />
     );
   };
+  const body = shapes && (
+    <FlatList
+      ref={list}
+      style={{ flex: 1 }}
+      data={items}
+      keyExtractor={keyOf}
+      getItemLayout={(_, index) => ({ length: starts[index + 1] - starts[index], offset: starts[index], index })}
+      initialScrollIndex={start}
+      initialNumToRender={Math.ceil(frame.height / rowHeight)} // enough to fill the view, however short the rows
+      // Beside the ruler, its slider is the diff's scrollbar, and the text has the list's whole width to wrap in.
+      showsVerticalScrollIndicator={!ruler}
+      // The room past the last line, which the ruler adds to the rows.
+      ListFooterComponent={<View style={{ height: after }} />}
+      scrollEventThrottle={16}
+      onScroll={(event) => {
+        measures.scrolled = event.nativeEvent.contentOffset.y;
+        measures.changed?.();
+      }}
+      CellRendererComponent={Cell}
+      renderItem={({ item, index }) => <View style={{ height: starts[index + 1] - starts[index] }}>{draw(item)}</View>}
+    />
+  );
   return (
     <>
-      {unmeasured && <Notice failed>{`The code font could not be measured: ${JSON.stringify(font)}`}</Notice>}
       {found.kind === "diff" && found.hitTimeout && <Notice>The diff stopped after five seconds, as VS Code's does: more may be marked as changed than was.</Notice>}
       <View
         style={{ flex: 1, flexDirection: "row" }}
@@ -335,63 +393,13 @@ function Lines({ found, sideBySide, collapse }: { found: Found; sideBySide: bool
           measures.changed?.();
         }}
       >
-        {!font && <MeasureFont onMeasured={setFont} />}
-        {shapes && (
-          <FlatList
-            ref={list}
-            style={{ flex: 1 }}
-            data={items}
-            keyExtractor={keyOf}
-            getItemLayout={(_, index) => ({ length: starts[index + 1] - starts[index], offset: starts[index], index })}
-            initialScrollIndex={start}
-            initialNumToRender={Math.ceil(frame.height / rowHeight)} // enough to fill the view, however short the rows
-            // Beside the ruler, its slider is the diff's scrollbar, and the text has the list's whole width to wrap in.
-            showsVerticalScrollIndicator={!ruler}
-            // The room past the last line, which the ruler adds to the rows.
-            ListFooterComponent={<View style={{ height: after }} />}
-            scrollEventThrottle={16}
-            onScroll={(event) => {
-              measures.scrolled = event.nativeEvent.contentOffset.y;
-              measures.changed?.();
-            }}
-            CellRendererComponent={Cell}
-            renderItem={({ item, index }) => <View style={{ height: starts[index + 1] - starts[index] }}>{draw(item)}</View>}
-          />
-        )}
+        {/* Keep this parent when the font changes: remounting the list would also repeat its initial scroll. */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={horizontal} style={{ flex: 1 }} contentContainerStyle={{ width }}>
+          {body}
+        </ScrollView>
         {shapes && ruler && <OverviewRuler starts={starts} after={after} spans={spans} measures={measures} colours={colours.ruler} scrollTo={scrollTo} />}
       </View>
     </>
-  );
-}
-
-/**
- * Measures the code font, out of sight. How wide it draws its characters, as VS Code measures them (fontMeasurements.ts):
- * 'n', a typical character, and 'ｍ', a full-width one, from a thousand of each in a row; and how tall the row is.
- */
-function MeasureFont({ onMeasured }: { onMeasured: (font: Font) => void }) {
-  const { code } = useHost();
-  const read = useRef<Partial<CharWidths> & { row?: number }>({}).current;
-  const sample = (character: string, kind: keyof CharWidths) => (
-    <Text
-      style={[code, { alignSelf: "flex-start" }]}
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        read[kind] = width / 1000;
-        read.row = Math.max(read.row ?? 0, height);
-        if (read.half && read.full) onMeasured({ widths: { half: read.half, full: read.full }, row: read.row });
-      }}
-    >
-      {character.repeat(1000)}
-    </Text>
-  );
-  return (
-    <View pointerEvents="none" style={{ position: "absolute", width: 0, height: 0, overflow: "hidden" }}>
-      {/* Sized itself: off the web, a box sized by the empty one around it gives its texts no height. */}
-      <View style={{ width: 100000, height: 1000 }}>
-        {sample("n", "half")}
-        {sample("\uff4d", "full")}
-      </View>
-    </View>
   );
 }
 
@@ -570,7 +578,8 @@ function Edge({
  * take it instead of the line's.
  */
 function Marked({ text, marks, colour, cut, selectable = true }: { text: string; marks: Marks; colour: string; cut: Cut; selectable?: boolean }) {
-  const { code, platform } = useHost();
+  const { platform } = useHost();
+  const { code } = useDiffFont();
   const web = platform === "web";
   const fill = (code.lineHeight - code.fontSize * 1.17) / 2;
   // A tab is drawn as wide as the line was wrapped with it: to the next tab stop from the start of the line, not of its
@@ -647,7 +656,8 @@ const WEB_TAB = { display: "inline-block", overflow: "hidden", verticalAlign: "t
 
 /** A line's number. Like the rest of the gutter, it is not selected or copied with the text, as VS Code's margin is not. */
 function LineNumber({ value, width }: { value: number | null; width: number }) {
-  const { c, code } = useHost();
+  const { c } = useHost();
+  const { code } = useDiffFont();
   return (
     <T selectable={false} color={c.foregroundMuted} style={[code, { width, paddingRight: 8, textAlign: "right" }]}>
       {value === null ? "" : String(value)}
@@ -660,17 +670,18 @@ function LineNumber({ value, width }: { value: number | null; width: number }) {
  * full, the icon that folds it again, as VS Code puts it in the margin.
  */
 function Indicator({ kind, onFold }: { kind: "same" | "remove" | "add"; onFold?: () => void }) {
-  const { c, code } = useHost();
+  const { c } = useHost();
+  const { code, indicator } = useDiffFont();
   if (onFold)
     return (
-      <View style={{ width: 16, height: code.lineHeight, justifyContent: "center" }}>
+      <View style={{ width: indicator, height: code.lineHeight, justifyContent: "center" }}>
         <BarButton hint="Fold Unchanged Region" onPress={onFold}>
           {() => <Glyph icon={codicon.fold} size={16} color={c.foregroundMuted} />}
         </BarButton>
       </View>
     );
   return (
-    <T selectable={false} color={c.foregroundMuted} style={[code, { width: 16 }]}>
+    <T selectable={false} color={c.foregroundMuted} style={[code, { width: indicator }]}>
       {kind === "add" ? "+" : kind === "remove" ? "−" : " "}
     </T>
   );
@@ -731,6 +742,7 @@ function InlineLine({ row, width, revealed, onFold, selecting, cut }: LineProps 
 function PairLine({ row, width, revealed, onFold, selecting, cuts }: LineProps & { row: PairRow; cuts: Cut[] }) {
   const { c } = useHost();
   const colours = useColours();
+  const { indicator } = useDiffFont();
   const half = (cell: Cell | null, side: Side, cut: Cut) => {
     const kind = side === "original" ? "remove" : "add";
     return (
@@ -748,7 +760,7 @@ function PairLine({ row, width, revealed, onFold, selecting, cuts }: LineProps &
             />
           </View>
         )}
-        {row.changed && <Filler gutter={width + 16} />}
+        {row.changed && <Filler gutter={width + indicator} />}
       </View>
     );
   };

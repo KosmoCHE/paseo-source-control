@@ -1,7 +1,10 @@
 // Stands in for @getpaseo/plugin/client in the browser preview.
 
+import type { SettingsDefinition } from "@getpaseo/plugin";
+import type { SettingsState } from "@getpaseo/plugin/client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import type { ZodType } from "zod";
+import type { output, ZodType } from "zod";
 
 interface Contract {
   name: string;
@@ -27,4 +30,24 @@ export function useWorkspace<Selection>(_id: string, selector: (workspace: { dir
 
 export function useTabState<State>(_tab: unknown, _schema: unknown, initial: State) {
   return useState(initial);
+}
+
+/** Paseo supplies useSettings at runtime. Here the page's query cache is the entire host: no disk, network or other clients. */
+export function useSettings<Schema extends ZodType>(definition: SettingsDefinition<Schema>): SettingsState<Schema> {
+  const cache = useQueryClient();
+  const queryKey = ["preview-settings", definition.id];
+  const defaults = () => ({ revision: "0", values: definition.schema.parse({}) });
+  const { data } = useQuery({ queryKey, initialData: defaults, queryFn: defaults, enabled: false, gcTime: Infinity });
+  const [saveError, setSaveError] = useState<string | null>(null);
+  async function save(values: output<Schema>, revision: string) {
+    const parsed = definition.schema.safeParse(values);
+    if (!parsed.success || revision !== cache.getQueryData<typeof data>(queryKey)?.revision) {
+      setSaveError(parsed.success ? "Settings changed since this draft was opened." : parsed.error.message);
+      return false;
+    }
+    cache.setQueryData(queryKey, { revision: String(Number(revision) + 1), values: parsed.data });
+    setSaveError(null);
+    return true;
+  }
+  return { status: "ready", ...data, saving: false, saveError, save, reset: () => save(definition.schema.parse({}), data.revision), reload: async () => setSaveError(null) };
 }

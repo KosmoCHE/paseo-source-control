@@ -30,7 +30,7 @@ The host's theme comes first: surfaces, text, borders and accents are Paseo's. W
 
 ## Fonts
 
-Text is Paseo's, in its font and smoothed as Paseo smooths it. Code in the diff is drawn as VS Code draws it by default: its lines 1.5 times the size of the font, and smoothed as the system smooths text, fuller than Paseo smooths its own. Paseo does not tell plugins the "Code font" and "Code size" set in its settings, so the diff takes Paseo's default code font, at 16 pixels.
+Text is Paseo's, in its font and smoothed as Paseo smooths it. Code in the diff is drawn as VS Code draws it by default: its lines 1.5 times the size of the font, and smoothed as the system smooths text, fuller than Paseo smooths its own. The diff measures its font on the device, including native text scaling, before wrapping the text. Only the diff text and gutter take the plugin's Code Font and Font Size settings; the rest of the panel uses the host's interface font.
 
 ## What the host allows
 
@@ -45,13 +45,16 @@ Text is Paseo's, in its font and smoothed as Paseo smooths it. Code in the diff 
 | Difference | Why |
 | --- | --- |
 | Changed files show as a tree of folders by default | Chosen for this panel; VS Code defaults to a list |
-| The selected repository is fetched every three minutes by default | The panel has no settings page to turn it on; VS Code's `git.autofetch` is off by default |
+| The selected repository is fetched every three minutes by default | The panel keeps remote commits up to date without a manual fetch; VS Code's `git.autofetch` is off by default |
 | No action switches or creates branches | Branches are the agents' to manage |
 | The Repositories section always shows | With no status bar, it is the only place the branch and its sync state show |
-| Long lines wrap in the diff | The diff tab is often narrow |
+| Long lines wrap in the diff | The diff tab is often narrow. If the gutter and one tab stop cannot fit at the chosen font size, the code area can also scroll horizontally so no glyph is cut off |
+| The graph's reference picker searches by part of a name and shows up to 100 matches, without tip hashes; up to 100 references can be selected individually | The picker queries Git on the daemon. Narrowing the search reaches other names without transferring every ref and revision to the client. **All** has no selection limit |
+| The graph can start on **All** instead of **Auto** | A host preference can show all branches without having to select **All** in each new repository; a saved repository filter always takes precedence |
+| The graph remembers reference choices per repository in the panel tab | Paseo provides tab state rather than VS Code's workspace storage |
 | A commit's card shows above the graph, not beside its row | A plugin can draw nothing outside its panel; above the graph the card leaves every commit in view |
 | While a card shows, another commit's takes its place once the pointer has rested on it for 150 milliseconds, not at once | On its way up to the card the pointer crosses other commits |
-| The diff's code is 16 pixels, whatever size is set in Paseo or in VS Code | Paseo does not tell plugins its "Code size", and VS Code's settings are never read; 16 is chosen for this panel |
+| The diff has its own font and size settings, defaulting to the platform's monospace font at 16 pixels | The host does not expose its font preferences to this plugin, and the plugin never reads VS Code's user settings |
 | The switch that folds unchanged lines in the diff is kept by the diff tab | VS Code keeps it as a setting, `diffEditor.hideUnchangedRegions.enabled`, and the panel never writes VS Code's settings |
 | A folded region does not say which function or class it hides | VS Code takes those from the language's outline; a plugin has none |
 | A region opened by hand folds again once a change above it or in it moves it | VS Code carries what is open through each edit; the panel knows a region by where it is |

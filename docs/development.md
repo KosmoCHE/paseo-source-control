@@ -17,7 +17,7 @@ The daemon half has two runtime dependencies, `strip-json-comments` and `vscode-
 
 ## Preview
 
-The preview renders the real panel under React Native Web with stand-ins for the Paseo host, and answers its RPCs with the plugin's own daemon half, so the buttons act on the repository you point it at. Address parameters: `theme=light`, `compact`, `width=<sidebar width>`, and `press=<button name>|<button name>` to click through to a state.
+The preview renders the real panel under React Native Web with stand-ins for the Paseo host, and answers its RPCs with the plugin's own daemon half, so the buttons act on the repository you point it at. Address parameters: `theme=light`, `compact`, `width=<sidebar width>`, and `press=<button name>|<button name>` to click through to a state. Add `settings` to open the font settings from the preview. Preview settings live in the page's memory and never write to the daemon.
 
 ## Layout
 
