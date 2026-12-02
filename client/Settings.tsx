@@ -1,26 +1,58 @@
 import { useSettings, type PluginSurfaceProps, type SettingsState } from "@getpaseo/plugin/client";
-import { Loading, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { Loading, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { useState, type ReactNode } from "react";
 import { Text } from "react-native";
-import { diffSettings, parseAppearance } from "../shared/settings";
+import type { SettingsDefinition } from "@getpaseo/plugin";
+import type { ZodType } from "zod";
+import { diffSettings, graphSettings, parseAppearance } from "../shared/settings";
 import { useMeasuredFont } from "./DiffFont";
 
-type Ready = Extract<SettingsState<typeof diffSettings.schema>, { status: "ready" }>;
+type Ready<S extends ZodType> = Extract<SettingsState<S>, { status: "ready" }>;
+const views = [
+  { value: "current", label: "Auto" },
+  { value: "all", label: "All" },
+] as const;
 
-export function DiffSettings({ theme, layout }: PluginSurfaceProps) {
-  const settings = useSettings(diffSettings);
-  if (settings.status === "loading") return <Loading />;
+export function PluginSettings({ theme, layout }: PluginSurfaceProps) {
   return (
-    <SettingsSection title="Diff">
-      {settings.status === "ready" ? (
-        <Fields key={settings.revision} settings={settings} theme={theme} layout={layout} />
+    <>
+      <Section title="Graph" definition={graphSettings}>
+        {(settings) => (
+          <SettingsCard>
+            <SettingsSelect
+              label="Default view"
+              hint="Used when this repository has no saved Graph selection."
+              options={views}
+              value={settings.values.defaultView}
+              disabled={settings.saving}
+              error={settings.saveError}
+              onValueChange={(defaultView) => void settings.save({ defaultView }, settings.revision)}
+            />
+          </SettingsCard>
+        )}
+      </Section>
+      <Section title="Diff" definition={diffSettings}>
+        {(settings) => <Fields key={settings.revision} settings={settings} theme={theme} layout={layout} />}
+      </Section>
+    </>
+  );
+}
+
+function Section<S extends ZodType>({ title, definition, children }: { title: string; definition: SettingsDefinition<S>; children: (settings: Ready<S>) => ReactNode }) {
+  const settings = useSettings(definition);
+  return (
+    <SettingsSection title={title}>
+      {settings.status === "loading" ? (
+        <Loading />
+      ) : settings.status === "ready" ? (
+        children(settings)
       ) : (
         <SettingsCard>
-          <SettingsRow label="Font settings" error={settings.error} />
+          <SettingsRow label={`${title} settings`} error={settings.error} />
           {settings.status === "invalid" ? (
-            <SettingsAction label="Restore default font and size" actionLabel="Reset" disabled={settings.saving} onPress={() => void settings.reset()} error={settings.saveError} />
+            <SettingsAction label="Restore defaults" actionLabel="Reset" disabled={settings.saving} onPress={() => void settings.reset()} error={settings.saveError} />
           ) : (
-            <SettingsAction label="Reload font settings" actionLabel="Retry" onPress={() => void settings.reload()} />
+            <SettingsAction label="Reload settings" actionLabel="Retry" onPress={() => void settings.reload()} />
           )}
         </SettingsCard>
       )}
@@ -28,7 +60,7 @@ export function DiffSettings({ theme, layout }: PluginSurfaceProps) {
   );
 }
 
-function Fields({ settings, theme, layout }: Pick<PluginSurfaceProps, "theme" | "layout"> & { settings: Ready }) {
+function Fields({ settings, theme, layout }: Pick<PluginSurfaceProps, "theme" | "layout"> & { settings: Ready<typeof diffSettings.schema> }) {
   const { fontFamily, fontSize } = settings.values;
   const [font, setFont] = useState(fontFamily ?? "");
   const [size, setSize] = useState(fontSize?.toString() ?? "");

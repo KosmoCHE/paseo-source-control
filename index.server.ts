@@ -3,10 +3,11 @@ import { commit, compare, discard, ignore, log, markers, refs, remotes, remove, 
 import { diff } from "./server/diff";
 import { repositories } from "./server/repositories";
 import { commitRpc, compareRpc, diffRpc, discardRpc, ignoreRpc, logRpc, markersRpc, refsRpc, remotesRpc, removeRpc, repositoriesRpc, showRpc, stageRpc, statusRpc, syncRpc, unstageRpc } from "./shared/git";
-import { diffSettings } from "./shared/settings";
+import { diffSettings, graphSettings } from "./shared/settings";
 
 export default function contribute(server: PluginServerContext) {
   server.registerSettings(diffSettings);
+  server.registerSettings(graphSettings);
   server.handle(repositoriesRpc, repositories);
   server.handle(statusRpc, status);
   server.handle(refsRpc, refs);

@@ -96,7 +96,8 @@ const historyRef = z
   .string()
   .regex(/^refs\/(?:heads|remotes|tags)\/./su)
   .refine((id) => !/[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|\/(?:\.|\/)|\.lock(?:\/|$)|[./]$/.test(id), "Invalid Git ref name");
-export const scopeSchema = z.union([z.enum(["current", "all"]), z.array(historyRef).max(MAX_SELECTED_REFS)]);
+export const graphViewSchema = z.enum(["current", "all"]);
+export const scopeSchema = z.union([graphViewSchema, z.array(historyRef).max(MAX_SELECTED_REFS)]);
 export type Scope = z.infer<typeof scopeSchema>;
 
 export const refsRpc = defineRpc({

@@ -1,7 +1,7 @@
 // Stands in for @getpaseo/plugin/client/ui in the browser preview. Rough on purpose:
 // these are the host's pieces, and only their place in the layout matters here.
 
-import type { SettingsActionProps, SettingsInputProps, SettingsRowProps, SettingsSectionProps } from "@getpaseo/plugin/client/ui";
+import type { SettingsActionProps, SettingsInputProps, SettingsRowProps, SettingsSectionProps, SettingsSelectProps } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Text, View } from "react-native";
@@ -55,6 +55,20 @@ export function SettingsInput({ label, hint, error, initialValue, onChangeText, 
   return (
     <SettingsRow label={label} hint={hint} error={error}>
       <input aria-label={label} defaultValue={initialValue} placeholder={placeholder} disabled={disabled} onChange={(event) => onChangeText(event.target.value)} />
+    </SettingsRow>
+  );
+}
+
+export function SettingsSelect<Value extends string>({ value, options, onValueChange, disabled, ...row }: SettingsSelectProps<Value>) {
+  return (
+    <SettingsRow {...row}>
+      <select aria-label={row.label} title={row.hint} disabled={disabled} value={value} onChange={(event) => onValueChange(options[event.target.selectedIndex].value)}>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
     </SettingsRow>
   );
 }

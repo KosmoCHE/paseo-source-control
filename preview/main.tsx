@@ -13,7 +13,7 @@ import { View } from "react-native";
 import { DiffPanel } from "../client/Diff";
 import { bindDiffTab } from "../client/diffTab";
 import { Panel } from "../client/Panel";
-import { DiffSettings } from "../client/Settings";
+import { PluginSettings } from "../client/Settings";
 
 const params = new URLSearchParams(location.search);
 
@@ -79,7 +79,7 @@ function SettingsLauncher() {
         <button type="button" title="Close plugin settings" onClick={() => dialog.current!.close()}>
           Close
         </button>
-        {open && <DiffSettings {...props} />}
+        {open && <PluginSettings {...props} />}
       </dialog>
     </div>
   );
