@@ -6,7 +6,7 @@ Where it differs from VS Code, and why, is in [design.md](design.md).
 
 ## Repositories
 
-The repositories VS Code would list for the workspace's folder: which ones, and the settings that decide, are in the [README](../README.md#which-repositories-are-listed). Each shows its branch marked as VS Code marks it, `*` for changed or untracked files, `+` for staged ones and `!` while a merge or rebase is under way, with the branch icon to match; and, when it differs from its upstream, the commits to pull and to push (`2↓ 1↑`). Selecting one shows it in the rest of the panel.
+The repositories VS Code would list for the workspace's folder, including worktrees when `git.detectWorktrees` is on: which ones, and the settings that decide, are in the [README](../README.md#which-repositories-are-listed). Each shows its branch marked as VS Code marks it, `*` for changed or untracked files, `+` for staged ones and `!` while a merge or rebase is under way, with the branch icon to match; and, when it differs from its upstream, the commits to pull and to push (`2↓ 1↑`). Selecting one shows it in the rest of the panel.
 
 ## Changes
 

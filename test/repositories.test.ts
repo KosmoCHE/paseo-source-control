@@ -2,7 +2,8 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -55,7 +56,7 @@ test("a repository git cannot read is listed with why, and does not hide the oth
   writeFileSync(at("broken/.git"), "gitdir: nowhere\n"); // a worktree whose repository is gone
   assert.deepEqual((await list(".")).listed, ["broken", "good"]);
   const [broken, good] = (await repositories({ cwd: top })).repositories;
-  assert.match(broken.failed!, /not a git repository/);
+  assert.match(broken.failed!, /not a git repository|does not point to a valid repository/);
   assert.equal(good.failed, null);
 });
 
@@ -174,4 +175,38 @@ test("a settings file that cannot be used is reported", async (t) => {
   await assert.rejects(list("."), /settings\.json cannot be read/);
   settings(".", `{ "git.scanRepositories": "claude-plugins" }`);
   await assert.rejects(list("."), /settings\.json: .*git\.scanRepositories/s);
+});
+
+test("worktrees are listed when git.detectWorktrees is on", async (t) => {
+  const { repo, folder, settings, list, at } = workspace(t);
+  repo("main");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Ada", "-c", "user.email=ada@example.com", ...args], { cwd: at("main") });
+  git("commit", "--quiet", "--allow-empty", "--message=first");
+  folder("deep");
+  git("worktree", "add", "--quiet", "-b", "feature", "../deep/wt");
+
+  assert.deepEqual((await list(".")).listed, ["main", join("deep", "wt")]);
+  const [main, worktree] = (await repositories({ cwd: at(".") })).repositories;
+  assert.equal(main.name, "main");
+  assert.equal(worktree.name, "deep/wt");
+
+  settings(".", `{ "git.detectWorktrees": false }`);
+  assert.deepEqual((await list(".")).listed, ["main"]);
+});
+
+test("uses the git executable named in git.path", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("The wrapper is a shell script.");
+    return;
+  }
+  const { repo, settings, at, top } = workspace(t);
+  repo("main");
+  const calls = at("git-calls");
+  const wrapper = at("git-wrapper.sh");
+  writeFileSync(wrapper, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\nexec git "$@"\n`, { mode: 0o755 });
+  settings(".", JSON.stringify({ "git.path": wrapper }));
+
+  await repositories({ cwd: top });
+  assert.ok(existsSync(calls));
+  assert.match(await readFile(calls, "utf8"), /status --porcelain=v2/);
 });

@@ -11,14 +11,14 @@
 // `scan` is adapted from traverseWorkspaceFolder in VS Code 1.142.0's extensions/git/src/model.ts.
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License: https://github.com/microsoft/vscode/blob/1.142.0/LICENSE.txt
 
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { readFile, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import stripJsonComments from "strip-json-comments";
 import { z } from "zod";
 import type { repositoriesRpc } from "../shared/git";
-import { parseStatus, porcelain } from "./git.ts"; // with its extension, so that the tests can load this module without a bundler
+import { git, parseStatus, porcelain } from "./git.ts"; // with its extension, so that the tests can load this module without a bundler
 
 // VS Code's own defaults.
 const settingsSchema = z.object({
@@ -28,6 +28,8 @@ const settingsSchema = z.object({
   "git.scanRepositories": z.array(z.string()).default([]),
   "git.ignoredRepositories": z.array(z.string()).default([]),
   "git.openRepositoryInParentFolders": z.enum(["always", "never", "prompt"]).default("prompt"),
+  "git.path": z.string().default("git"),
+  "git.detectWorktrees": z.boolean().default(true),
 });
 
 /** The folder's own settings file is JSON with comments, and need not exist. */
@@ -74,6 +76,34 @@ async function scan(folder: string, depth: number, ignored: string[]): Promise<s
   return found;
 }
 
+/** The worktrees git lists for a repository; a bare repository has none to show. */
+async function worktreeRoots(root: string): Promise<string[]> {
+  const out = await git(root, ["worktree", "list", "--porcelain"]);
+  const found: string[] = [];
+  let path: string | null = null;
+  let bare = false;
+  for (const line of out.split("\n")) {
+    if (line.startsWith("worktree ")) {
+      if (path !== null && !bare) found.push(path);
+      path = line.slice("worktree ".length);
+      bare = false;
+    } else if (line === "bare") {
+      bare = true;
+    }
+  }
+  if (path !== null && !bare) found.push(path);
+  return found;
+}
+
+/** Whether a root is a linked worktree: its `.git` is a file pointing at the main repository. */
+function isWorktree(root: string): boolean {
+  try {
+    return statSync(join(root, ".git")).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export async function repositories({ cwd }: RpcInput<typeof repositoriesRpc>): Promise<RpcOutput<typeof repositoriesRpc>> {
   const folder = await realpath(cwd);
   const settings = await readSettings(folder);
@@ -88,8 +118,23 @@ export async function repositories({ cwd }: RpcInput<typeof repositoriesRpc>): P
   }
   for (const path of settings["git.ignoredRepositories"]) roots.delete(resolve(folder, path));
 
+  if (settings["git.detectWorktrees"]) {
+    for (const root of [...roots]) {
+      try {
+        for (const worktree of await worktreeRoots(root)) add(worktree);
+      } catch {
+        // One repository git cannot read does not hide the others.
+      }
+    }
+    for (const path of settings["git.ignoredRepositories"]) {
+      for (const root of [...roots]) {
+        if (root === resolve(folder, path) || root.startsWith(resolve(folder, path) + sep)) roots.delete(root);
+      }
+    }
+  }
+
   const describe = async (root: string) => {
-    const name = basename(root);
+    const name = isWorktree(root) ? `${basename(dirname(root))}/${basename(root)}` : basename(root);
     try {
       // An untracked file is a change, as it is to VS Code. Only whether there is one matters, so an
       // untracked folder is not looked into.
