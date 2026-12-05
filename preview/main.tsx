@@ -49,7 +49,7 @@ const props: PluginWorkspacePanelProps = {
   workspaceId: "preview",
   params: {},
   revision: 0,
-  tab: { state: undefined, setState() {}, setModified() {} },
+  tab: { id: "preview", state: undefined, setState() {}, setModified() {} },
   context: "workspace",
 };
 

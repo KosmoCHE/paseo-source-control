@@ -21,6 +21,16 @@ export function useRpc(contract: Contract) {
   };
 }
 
+/** The preview has no workspace layout; opening a file only says what Paseo would open. */
+export function useWorkspaceLayout() {
+  return {
+    open(target: { panelId: string; params?: Record<string, unknown> }) {
+      const path = target.params?.path;
+      if (typeof path === "string") console.log(`Paseo would open ${path}`);
+    },
+  };
+}
+
 /** The one workspace of the preview is the repository named in the address. */
 export function useWorkspace<Selection>(_id: string, selector: (workspace: { directory: string }) => Selection) {
   const directory = new URLSearchParams(location.search).get("cwd");

@@ -43,7 +43,6 @@ VS Code's user-level settings are not read, and submodules and worktrees are not
 
 - The graph draws at most ten lanes side by side; lanes further right are cut off.
 - Diffs have no syntax colours.
-- Open File is offered on the desktop and in a browser only. A plugin has no call yet to open a file in Paseo's file tab, so the panel presses a hidden Markdown link to the file instead, which needs a web page ([issue #1](https://github.com/KosmoCHE/paseo-source-control/issues/1)).
 - Fetch, pull, push and the fetch every three minutes run with the daemon's git credentials and cannot answer a password prompt.
 - Switching and creating branches is left to the agents: the panel has no such actions.
 

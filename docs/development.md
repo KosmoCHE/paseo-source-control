@@ -38,7 +38,6 @@ client/Changes.tsx the working tree part
 client/sticky.ts   which rows stay at the top of a scrolling tree
 client/StickyList.tsx draws them there
 client/openFile.tsx opens a file in Paseo's file tab
-client/fileLink.ts the link it opens the file with
 client/tree.ts     arranges changed files as a tree of folders
 client/Files.tsx   draws that tree
 client/codicons.ts the icons taken from VS Code

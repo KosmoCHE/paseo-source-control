@@ -19,7 +19,7 @@
     "preview": "node preview/build.mjs && node preview/serve.mjs"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.14.0",
+    "@getpaseo/plugin": "0.19.2",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^24.0.0",
     "@types/react": "~19.2.0",
