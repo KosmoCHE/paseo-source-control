@@ -6,8 +6,9 @@ import type { PluginTab, PluginWorkspacePanelProps } from "@getpaseo/plugin/clie
 import { useRpc, useSettings, useTabState, useWorkspace } from "@getpaseo/plugin/client";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, View } from "react-native";
+import type { FlatList as NativeFlatList } from "react-native";
 import { z } from "zod";
 import { graphSettings } from "../shared/settings";
 import { graphViewSchema, logRpc, repositoriesRpc, scopeSchema } from "../shared/git";
@@ -21,6 +22,7 @@ import { repositoryScopes } from "./graphScope";
 import { layout as lanes } from "./lanes";
 import { FileOpener } from "./openFile";
 import { withPending } from "./pending";
+import type { Row } from "./pending";
 import { Repositories } from "./Repositories";
 import { Split, sizesSchema } from "./Split";
 import { HostProvider, IconButton, Notice, PanelRoot, T, toggle, useHost } from "./ui";
@@ -56,6 +58,7 @@ function Workspace({ directory, workspaceId, tab }: { directory: string; workspa
   const { c } = useHost();
   const defaults = useSettings(graphSettings);
   const [saved, setView] = useTabState(tab, viewSchema, VIEW);
+  const [goToCurrent, setGoToCurrent] = useState(0);
   const read = useRpc(repositoriesRpc);
   const queries = useQueryClient();
   const found = useQuery({ queryKey: key("repositories", directory), queryFn: () => read({ cwd: directory }), refetchInterval: 10_000 });
@@ -102,11 +105,21 @@ function Workspace({ directory, workspaceId, tab }: { directory: string; workspa
         }}
         graph={{
           ...section("Graph"),
-          actions: scope && <GraphActions cwd={cwd} scope={scope} onScope={setScope} />,
+          actions: scope && (
+            <GraphActions
+              cwd={cwd}
+              scope={scope}
+              onScope={setScope}
+              repositories={list}
+              selected={selected}
+              onSelect={(root) => setView({ ...view, selected: root })}
+              onGoToCurrent={() => setGoToCurrent((value) => value + 1)}
+            />
+          ),
           body:
             !folded.graph &&
             (scope ? (
-              <History key={JSON.stringify([cwd, scope])} cwd={cwd} workspaceId={workspaceId} scope={scope} onScope={setScope} />
+              <History key={JSON.stringify([cwd, scope])} cwd={cwd} workspaceId={workspaceId} scope={scope} onScope={setScope} goToCurrent={goToCurrent} />
             ) : "error" in defaults ? (
               <Notice failed>{defaults.error}</Notice>
             ) : (
@@ -131,9 +144,12 @@ function WorkingTree({ cwd, workspaceId, folded, onFold }: { cwd: string; worksp
 }
 
 /** The selected repository's commit graph. It is not there while the graph is folded, and reads no history then. */
-function History({ cwd, workspaceId, scope, onScope }: { cwd: string; workspaceId: string; scope: Scope; onScope: (scope: Scope) => void }) {
+function History({ cwd, workspaceId, scope, onScope, goToCurrent }: { cwd: string; workspaceId: string; scope: Scope; onScope: (scope: Scope) => void; goToCurrent: number }) {
   const { c, row } = useHost();
   const [limit, setLimit] = useState(PAGE);
+  const list = useRef<NativeFlatList<Row>>(null);
+  const lastGoToCurrent = useRef(goToCurrent);
+  const pendingGoToCurrent = useRef(false);
   const [open, setOpen] = useState<string | null>(null); // the commit whose details show
   const status = useStatus(cwd).data;
   const read = useRpc(logRpc);
@@ -158,13 +174,27 @@ function History({ cwd, workspaceId, scope, onScope }: { cwd: string; workspaceI
   const rails = useMemo(() => lanes(rows), [rows]);
   const followed = useMemo<Followed>(() => ({ upstream: status?.upstream ?? null, base: status?.base ?? null, scope }), [status?.upstream, status?.base, scope]);
   const extra = useMemo(() => ({ open, followed }), [open, followed]); // what the rows show besides the commits
+  useEffect(() => {
+    if (goToCurrent === lastGoToCurrent.current) return;
+    lastGoToCurrent.current = goToCurrent;
+    pendingGoToCurrent.current = true;
+  }, [goToCurrent]);
+  useEffect(() => {
+    if (!pendingGoToCurrent.current || !status?.head) return;
+    const index = rows.findIndex((commit) => commit.hash === status.head);
+    if (index < 0) return;
+    pendingGoToCurrent.current = false;
+    list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
+  }); // runs after every render; it acts only while a request is pending
   if (!status) return null;
   return (
     <FlatList
+      ref={list}
       style={{ flex: 1 }}
       data={rows}
       extraData={extra}
       keyExtractor={(commit) => commit.hash}
+      onScrollToIndexFailed={(info) => list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true })}
       renderItem={({ item, index }) => (
         <CommitItem
           cwd={cwd}
