@@ -24,7 +24,7 @@ Open a workspace: **Source Control** is available as an explorer tab and as a wo
 
 ## Which repositories are listed
 
-The same ones VS Code's git extension opens for the folder: the repository at the workspace's folder itself, and those in its subfolders, one level down by default. A repository whose root lies above the folder is not listed; when the folder has no repository of its own, the panel offers to open that one.
+The same ones VS Code's git extension opens for the folder: the repository at the workspace's folder itself, those in its subfolders one level down by default, and the worktrees of those repositories. A repository whose root lies above the folder is not listed; when the folder has no repository of its own, the panel offers to open that one.
 
 These settings are read from the folder's `.vscode/settings.json`, with VS Code's meaning and defaults:
 
@@ -36,8 +36,11 @@ These settings are read from the folder's `.vscode/settings.json`, with VS Code'
 | `git.scanRepositories` | `[]` |
 | `git.ignoredRepositories` | `[]` |
 | `git.openRepositoryInParentFolders` | `"prompt"` |
+| `git.detectWorktrees` | `true` |
+| `git.detectSubmodules` | `true` |
+| `git.path` | `"git"` |
 
-VS Code's user-level settings are not read, and submodules and worktrees are not added on their own.
+VS Code's user-level settings are not read. Worktrees are listed when `git.detectWorktrees` is on, nested under the repository they belong to; initialized submodules are listed when `git.detectSubmodules` is on, nested under their parent too. `git.path` names the executable every git command runs, so a project can wrap git for a container.
 
 ## Limits
 

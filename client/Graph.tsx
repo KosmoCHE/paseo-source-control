@@ -11,13 +11,14 @@ import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import type { ViewStyle } from "react-native";
 import { compareRpc, showRpc, syncRpc } from "../shared/git";
-import type { Ref, Scope } from "../shared/git";
+import type { Ref, Repository, Scope } from "../shared/git";
 import { ago } from "./ago";
 import * as codicon from "./codicons";
 import { showDiff } from "./diffTab";
 import { FileTree } from "./Files";
 import { key, useCommand, useStatus } from "./git";
 import { ReferencePicker } from "./ReferencePicker";
+import { RepositoryPicker } from "./RepositoryPicker";
 import { width } from "./lanes";
 import type { Rail } from "./lanes";
 import type { Pending, Row } from "./pending";
@@ -340,7 +341,23 @@ function Under({ rail, children }: { rail: Rail; children: ReactNode }) {
 }
 
 /** The buttons in the graph's title bar: they pick its branches and reach the remote. */
-export function GraphActions({ cwd, scope, onScope }: { cwd: string; scope: Scope; onScope: (scope: Scope) => void }) {
+export function GraphActions({
+  cwd,
+  scope,
+  onScope,
+  repositories,
+  selected,
+  onSelect,
+  onGoToCurrent,
+}: {
+  cwd: string;
+  scope: Scope;
+  onScope: (scope: Scope) => void;
+  repositories: Repository[];
+  selected: Repository;
+  onSelect: (root: string) => void;
+  onGoToCurrent: () => void;
+}) {
   const status = useStatus(cwd).data;
   const toast = useToast();
   const queries = useQueryClient();
@@ -349,7 +366,9 @@ export function GraphActions({ cwd, scope, onScope }: { cwd: string; scope: Scop
   const autoHint = [status?.branch ?? status?.head?.slice(0, 7), status?.upstream, status?.base].filter(Boolean).join(", ");
   return (
     <>
+      <RepositoryPicker repositories={repositories} selected={selected} onSelect={onSelect} />
       <ReferencePicker key={cwd} cwd={cwd} scope={scope} onScope={onScope} autoHint={autoHint} />
+      <IconButton icon={codicon.target} label="Go to Current History Item" hint="Go to Current History Item" disabled={!status?.head} onPress={onGoToCurrent} />
       <IconButton icon={codicon.gitFetch} label="Fetch" disabled={sync.isPending} onPress={() => run("fetch", "Fetched")} />
       <IconButton icon={codicon.repoPull} label="Pull" disabled={sync.isPending} onPress={() => run("pull", "Pulled")} />
       <IconButton icon={codicon.repoPush} label="Push" disabled={sync.isPending} onPress={() => run("push", "Pushed")} />

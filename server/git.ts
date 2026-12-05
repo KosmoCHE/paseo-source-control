@@ -9,8 +9,9 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { appendFile, readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import stripJsonComments from "strip-json-comments";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { REF_SEARCH_LIMIT, scopeSchema } from "../shared/git.ts";
 import type {
@@ -35,6 +36,48 @@ import type {
 
 const run = promisify(execFile);
 
+/**
+ * The git executable the workspace asks for, as VS Code's `git.path` does. A project may wrap git
+ * to route network commands into a container; using the host's git instead makes fetch hang until
+ * the RPC deadline. Walk up from the repository to the nearest `.vscode/settings.json`, the way
+ * VS Code treats the workspace folder's settings, and fall back to `git` on PATH.
+ */
+const configuredGit = (() => {
+  const cache = new Map<string, { executable: string; expiresAt: number }>();
+  const TTL = 10_000;
+  return async (cwd: string): Promise<string> => {
+    const key = resolve(cwd);
+    const cached = cache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.executable;
+    let folder = key;
+    let executable = "git";
+    for (;;) {
+      const file = join(folder, ".vscode", "settings.json");
+      if (existsSync(file)) {
+        try {
+          const settings = JSON.parse(
+            stripJsonComments(await readFile(file, "utf8"), { trailingCommas: true }).trim() || "{}",
+          ) as { "git.path"?: unknown };
+          const value = settings["git.path"];
+          if (typeof value === "string" && value.trim()) {
+            const candidate = value === "git" ? value : isAbsolute(value) ? value : resolve(folder, value);
+            if (candidate === "git" || existsSync(candidate)) executable = candidate;
+          }
+        } catch {
+          // A broken settings file must not hide the repositories.
+        }
+        break;
+      }
+      const parent = dirname(folder);
+      if (parent === folder) break;
+      folder = parent;
+    }
+    cache.set(key, { executable, expiresAt: Date.now() + TTL });
+    if (cache.size > 256) cache.delete(cache.keys().next().value!);
+    return executable;
+  };
+})();
+
 const ENV = {
   ...process.env,
   GIT_TERMINAL_PROMPT: "0", // there is no terminal to answer a credential prompt
@@ -50,7 +93,8 @@ interface Options {
 
 export async function git(cwd: string, args: string[], { accept = [], timeout, env }: Options = {}): Promise<string> {
   try {
-    const { stdout } = await run("git", args, { cwd, env: { ...ENV, ...env }, timeout, maxBuffer: 256 * 1024 * 1024 });
+    const executable = await configuredGit(cwd);
+    const { stdout } = await run(executable, args, { cwd, env: { ...ENV, ...env }, timeout, maxBuffer: 256 * 1024 * 1024 });
     return stdout;
   } catch (error) {
     const failure = error as { code?: unknown; stdout?: string; stderr?: string; message: string };
@@ -139,9 +183,10 @@ const STATUS_LIMIT = 10_000; // VS Code's git.statusLimit
  * files are listed: a folder of untracked files can hold hundreds of thousands, and listing them all chokes the panel.
  * What is returned ends with the last file within the limit; `cut` tells whether files were left out.
  */
-export function porcelain(cwd: string, untracked: "all" | "normal"): Promise<{ out: string; cut: boolean }> {
+export async function porcelain(cwd: string, untracked: "all" | "normal"): Promise<{ out: string; cut: boolean }> {
+  const executable = await configuredGit(cwd);
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["status", "--porcelain=v2", "--branch", "-z", `--untracked-files=${untracked}`], { cwd, env: ENV });
+    const child = spawn(executable, ["status", "--porcelain=v2", "--branch", "-z", `--untracked-files=${untracked}`], { cwd, env: ENV });
     let out = "";
     let read = 0; // how much of `out` has been gone through
     let kept = 0; // where the last file within the limit ends
