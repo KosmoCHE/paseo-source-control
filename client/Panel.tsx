@@ -45,7 +45,7 @@ export function Panel({ theme, layout, workspaceId, tab }: PluginWorkspacePanelP
   return (
     <HostProvider value={host}>
       <PanelRoot>
-        <FileOpener>{directory === null ? <Notice>This workspace is unavailable.</Notice> : <Workspace key={directory} directory={directory} workspaceId={workspaceId} tab={tab} />}</FileOpener>
+        <FileOpener workspaceId={workspaceId}>{directory === null ? <Notice>This workspace is unavailable.</Notice> : <Workspace key={directory} directory={directory} workspaceId={workspaceId} tab={tab} />}</FileOpener>
       </PanelRoot>
     </HostProvider>
   );

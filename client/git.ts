@@ -31,7 +31,7 @@ export function useSteps<Input, Output>(steps: (input: Input) => Promise<Output>
 /** A git command the user asked for, as `useSteps` runs it. */
 export function useCommand<Input extends ZodType<{ cwd: string }>, Output extends ZodType>(contract: PluginRpcContract<Input, Output>, cwd: string) {
   const call = useRpc(contract);
-  return useSteps((input: Omit<ZodInput<Input>, "cwd">) => call({ ...input, cwd } as ZodInput<Input>));
+  return useSteps((input: Omit<ZodInput<Input>, "cwd">) => call({ ...input, cwd } as Parameters<typeof call>[0]));
 }
 
 const AUTO_FETCH = 180_000; // VS Code's git.autofetchPeriod, three minutes
