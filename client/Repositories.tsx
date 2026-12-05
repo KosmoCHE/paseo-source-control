@@ -23,105 +23,107 @@ const ACTIONS = { flexGrow: 1, flexShrink: 10000, minWidth: 24, overflow: "hidde
 const ACTION = { flexShrink: 1, minWidth: 20 } as const;
 const reserved = (items: number) => 24 * Math.min(items, 2);
 
-interface Group {
-  main: Repository;
-  worktrees: Repository[];
+/** The repository a worktree or submodule sits in. */
+const parentOf = (repository: Repository) => repository.worktreeOf ?? repository.submoduleOf;
+
+const base = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) ?? path;
+
+/** The folder a worktree was made in, or the folders a submodule sits under, as VS Code shows it muted. */
+function secondary(repository: Repository, parent: Repository): string | null {
+  if (repository.worktreeOf) return `…/${base(parent.root)}`;
+  if (!repository.submoduleOf) return null;
+  const relative = repository.root.slice(parent.root.length + 1).split(/[\\/]/);
+  relative.pop();
+  return relative.length ? `${base(parent.root)}/${relative.join("/")}` : base(parent.root);
 }
 
-/** Main repositories in list order, each followed by the worktrees that belong to it. */
-function groupRepositories(list: Repository[]): Group[] {
-  const roots = new Set(list.map((repository) => repository.root));
-  const worktrees = new Map<string, Repository[]>();
-  for (const repository of list) {
-    if (!repository.worktreeOf || !roots.has(repository.worktreeOf)) continue;
-    const children = worktrees.get(repository.worktreeOf) ?? [];
-    children.push(repository);
-    worktrees.set(repository.worktreeOf, children);
-  }
+function descendants(list: Repository[], root: string): Repository[] {
   return list
-    .filter((repository) => !repository.worktreeOf || !roots.has(repository.worktreeOf))
-    .map((main) => ({ main, worktrees: worktrees.get(main.root) ?? [] }));
+    .filter((repository) => parentOf(repository) === root)
+    .sort((left, right) => Number(right.submoduleOf !== null) - Number(left.submoduleOf !== null));
 }
 
 export function Repositories({ list, selected, folded, onSelect }: Props) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const groups = groupRepositories(list);
+  const roots = new Set(list.map((repository) => repository.root));
+  const byRoot = new Map(list.map((repository) => [repository.root, repository]));
+  const top = list.filter((repository) => {
+    const parent = parentOf(repository);
+    return !parent || !roots.has(parent);
+  });
   const toggle = (root: string) => {
     const next = new Set(collapsed);
     if (next.has(root)) next.delete(root);
     else next.add(root);
     setCollapsed(next);
   };
-  return (
-    <ScrollView>
-      {folded ? (
-        <RepositoryRow repository={selected} selected={selected} onSelect={onSelect} />
-      ) : (
-        groups.map(({ main, worktrees }) => {
-          // Keep the selected worktree visible when its parent is collapsed.
-          const open = !collapsed.has(main.root) || selected.worktreeOf === main.root;
-          return (
-            <View key={main.root}>
-              <RepositoryRow
-                repository={main}
-                selected={selected}
-                onSelect={onSelect}
-                hasWorktrees={worktrees.length > 0}
-                collapsed={!open}
-                onToggle={() => toggle(main.root)}
-              />
-              {open &&
-                worktrees.map((worktree) => (
-                  <RepositoryRow
-                    key={worktree.root}
-                    repository={worktree}
-                    selected={selected}
-                    onSelect={onSelect}
-                    worktree
-                  />
-                ))}
-            </View>
-          );
-        })
-      )}
-    </ScrollView>
-  );
+  const isAncestor = (root: string) => {
+    for (let parent = parentOf(selected); parent; parent = byRoot.get(parent) ? parentOf(byRoot.get(parent)!) : null) {
+      if (parent === root) return true;
+    }
+    return false;
+  };
+  const row = (repository: Repository, depth: number) => {
+    const children = descendants(list, repository.root);
+    const open = !collapsed.has(repository.root) || isAncestor(repository.root);
+    return (
+      <View key={repository.root}>
+        <RepositoryRow
+          repository={repository}
+          selected={selected}
+          onSelect={onSelect}
+          depth={depth}
+          hasChildren={children.length > 0}
+          collapsed={!open}
+          onToggle={() => toggle(repository.root)}
+          submodule={repository.submoduleOf !== null}
+          parent={repository.worktreeOf || repository.submoduleOf ? byRoot.get(parentOf(repository)!) ?? null : null}
+        />
+        {open && children.map((child) => row(child, depth + 1))}
+      </View>
+    );
+  };
+  return <ScrollView>{folded ? row(selected, 0) : top.map((repository) => row(repository, 0))}</ScrollView>;
 }
 
 function RepositoryRow({
   repository,
   selected,
   onSelect,
-  worktree = false,
-  hasWorktrees = false,
+  depth,
+  submodule = false,
+  parent = null,
+  hasChildren = false,
   collapsed = false,
   onToggle,
 }: {
   repository: Repository;
   selected: Repository;
   onSelect: (root: string) => void;
-  worktree?: boolean;
-  hasWorktrees?: boolean;
+  depth: number;
+  submodule?: boolean;
+  parent?: Repository | null;
+  hasChildren?: boolean;
   collapsed?: boolean;
   onToggle?: () => void;
 }) {
   const { c, row, small } = useHost();
   const hover = useRowHover();
   const chosen = repository === selected;
-  const parent = worktree ? repository.root.split(/[\\/]/).at(-2) : null;
+  const hint = parent ? secondary(repository, parent) : null;
   return (
     <Pressable
       role="treeitem" // a row of a tree, as VS Code's repositories are
-      accessibilityLabel={`Repository ${repository.name}${parent ? ` in ${parent}` : ""}`}
+      accessibilityLabel={`Repository ${repository.name}${hint ? ` ${hint}` : ""}`}
       aria-selected={chosen}
       onPress={() => onSelect(repository.root)}
-      style={(state) => [{ flexDirection: "row", alignItems: "center", gap: 6, height: row, paddingLeft: 27 + (worktree ? 16 : 0), paddingRight: 8 }, hover(state)]}
+      style={(state) => [{ flexDirection: "row", alignItems: "center", gap: 6, height: row, paddingLeft: 27 + depth * 16, paddingRight: 8 }, hover(state)]}
     >
       {chosen && <Tint color={c.accent} opacity={0.14} />}
-      {hasWorktrees ? (
+      {hasChildren ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={collapsed ? "Show worktrees" : "Hide worktrees"}
+          accessibilityLabel={collapsed ? "Show nested repositories" : "Hide nested repositories"}
           onPress={onToggle}
           hitSlop={4}
           style={{ width: 12, alignItems: "center", justifyContent: "center" }}
@@ -132,14 +134,14 @@ function RepositoryRow({
         <View style={{ width: 12 }} />
       )}
       {/* As in VS Code, the selected repository is ticked once there is more than one to choose from. */}
-      <Icon icon={chosen && !worktree ? codicon.repoSelected : codicon.repo} size={small + 5} color={c.foregroundMuted} />
+      <Icon icon={chosen && !submodule ? codicon.repoSelected : submodule ? codicon.folder : codicon.repo} size={small + 5} color={c.foregroundMuted} />
       <View style={{ flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "baseline", gap: 4 }}>
         <T lines={1} weight={chosen ? "600" : undefined}>
           {repository.name}
         </T>
-        {parent && (
+        {hint && (
           <T size={small} color={c.foregroundMuted} lines={1} style={{ flexShrink: 1, minWidth: 0 }}>
-            {`…/${parent}`}
+            {hint}
           </T>
         )}
       </View>

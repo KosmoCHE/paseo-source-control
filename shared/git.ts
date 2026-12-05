@@ -49,6 +49,7 @@ export const repositorySchema = z.object({
   merging: z.boolean(),
   failed: z.string().nullable(), // why git could not read it; the others are listed all the same
   worktreeOf: z.string().nullable(), // the root of the repository this worktree belongs to; null for a main repository
+  submoduleOf: z.string().nullable(), // the root of the repository this submodule belongs to; null otherwise
 });
 export type Repository = z.infer<typeof repositorySchema>;
 

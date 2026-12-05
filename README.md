@@ -37,9 +37,10 @@ These settings are read from the folder's `.vscode/settings.json`, with VS Code'
 | `git.ignoredRepositories` | `[]` |
 | `git.openRepositoryInParentFolders` | `"prompt"` |
 | `git.detectWorktrees` | `true` |
+| `git.detectSubmodules` | `true` |
 | `git.path` | `"git"` |
 
-VS Code's user-level settings are not read. Worktrees are listed when `git.detectWorktrees` is on, labeled with their parent folder and repository; submodules are not added on their own. `git.path` names the executable every git command runs, so a project can wrap git for a container.
+VS Code's user-level settings are not read. Worktrees are listed when `git.detectWorktrees` is on, nested under the repository they belong to; initialized submodules are listed when `git.detectSubmodules` is on, nested under their parent too. `git.path` names the executable every git command runs, so a project can wrap git for a container.
 
 ## Limits
 

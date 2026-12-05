@@ -30,6 +30,7 @@ const settingsSchema = z.object({
   "git.openRepositoryInParentFolders": z.enum(["always", "never", "prompt"]).default("prompt"),
   "git.path": z.string().default("git"),
   "git.detectWorktrees": z.boolean().default(true),
+  "git.detectSubmodules": z.boolean().default(true),
 });
 
 /** The folder's own settings file is JSON with comments, and need not exist. */
@@ -76,6 +77,28 @@ async function scan(folder: string, depth: number, ignored: string[]): Promise<s
   return found;
 }
 
+/** Initialized submodules below a repository, recursively. Uninitialized ones have no checkout to show. */
+async function submoduleRoots(root: string): Promise<{ root: string; parent: string }[]> {
+  if (!existsSync(join(root, ".gitmodules"))) return [];
+  let out: string;
+  try {
+    out = await git(root, ["config", "--file", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"]);
+  } catch {
+    return [];
+  }
+  const found: { root: string; parent: string }[] = [];
+  for (const line of out.split("\n")) {
+    const space = line.indexOf(" ");
+    if (space === -1) continue;
+    const path = line.slice(space + 1).trim();
+    if (!path) continue;
+    const absolute = join(root, path);
+    if (!existsSync(join(absolute, ".git"))) continue;
+    found.push({ root: absolute, parent: root }, ...(await submoduleRoots(absolute).catch(() => [])));
+  }
+  return found;
+}
+
 /** The worktrees git lists for a repository, and the main one they belong to. */
 async function worktreeRoots(root: string): Promise<{ path: string; bare: boolean }[]> {
   const out = await git(root, ["worktree", "list", "--porcelain"]);
@@ -110,6 +133,7 @@ export async function repositories({ cwd }: RpcInput<typeof repositoriesRpc>): P
   for (const path of settings["git.ignoredRepositories"]) roots.delete(resolve(folder, path));
 
   const worktreeOf = new Map<string, string>();
+const submoduleOf = new Map<string, string>();
   if (settings["git.detectWorktrees"]) {
     for (const root of [...roots]) {
       try {
@@ -124,16 +148,33 @@ export async function repositories({ cwd }: RpcInput<typeof repositoriesRpc>): P
         // One repository git cannot read does not hide the others.
       }
     }
-    for (const path of settings["git.ignoredRepositories"]) {
-      for (const root of [...roots]) {
-        if (root === resolve(folder, path) || root.startsWith(resolve(folder, path) + sep)) roots.delete(root);
+  }
+
+  if (settings["git.detectSubmodules"]) {
+    for (const root of [...roots]) {
+      if (!existsSync(root)) continue;
+      try {
+        for (const submodule of await submoduleRoots(root)) {
+          add(submodule.root);
+          submoduleOf.set(submodule.root, submodule.parent);
+        }
+      } catch {
+        // A repository with a broken .gitmodules still lists its other repositories.
       }
+    }
+  }
+
+  for (const path of settings["git.ignoredRepositories"]) {
+    const ignored = resolve(folder, path);
+    for (const root of [...roots]) {
+      if (root === ignored || root.startsWith(ignored + sep)) roots.delete(root);
     }
   }
 
   const describe = async (root: string) => {
     const name = basename(root);
-    const parent = worktreeOf.get(root) ?? null;
+    const worktree = worktreeOf.get(root) ?? null;
+    const submodule = submoduleOf.get(root) ?? null;
     try {
       // An untracked file is a change, as it is to VS Code. Only whether there is one matters, so an
       // untracked folder is not looked into.
@@ -143,7 +184,8 @@ export async function repositories({ cwd }: RpcInput<typeof repositoriesRpc>): P
       return {
         root,
         name,
-        worktreeOf: parent,
+        worktreeOf: worktree,
+        submoduleOf: submodule,
         branch: status.branch,
         head: status.head,
         upstream: status.upstream,
@@ -156,7 +198,7 @@ export async function repositories({ cwd }: RpcInput<typeof repositoriesRpc>): P
       };
     } catch (error) {
       // One repository git cannot read does not hide the others: it is listed with why.
-      return { root, name, worktreeOf: parent, branch: null, head: null, upstream: null, ahead: 0, behind: 0, changed: false, staged: false, merging: false, failed: (error as Error).message };
+      return { root, name, worktreeOf: worktree, submoduleOf: submodule, branch: null, head: null, upstream: null, ahead: 0, behind: 0, changed: false, staged: false, merging: false, failed: (error as Error).message };
     }
   };
   const inside = (root: string) => root === folder || root.startsWith(folder + sep);

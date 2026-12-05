@@ -46,7 +46,7 @@ test("the folder's own repository and those one level down", async (t) => {
 
   const [own] = (await repositories({ cwd: top })).repositories;
   // The repositories below are untracked folders to this one, and so changes.
-  assert.deepEqual(own, { root: top, name: top.slice(dirname(top).length + 1), worktreeOf: null, branch: "main", head: null, upstream: null, ahead: 0, behind: 0, changed: true, staged: false, merging: false, failed: null });
+  assert.deepEqual(own, { root: top, name: top.slice(dirname(top).length + 1), worktreeOf: null, submoduleOf: null, branch: "main", head: null, upstream: null, ahead: 0, behind: 0, changed: true, staged: false, merging: false, failed: null });
 });
 
 test("a repository git cannot read is listed with why, and does not hide the others", async (t) => {
@@ -191,6 +191,7 @@ test("worktrees are listed when git.detectWorktrees is on", async (t) => {
   assert.equal(main.worktreeOf, null);
   assert.equal(worktree.name, "wt");
   assert.equal(worktree.worktreeOf, main.root);
+  assert.equal(worktree.submoduleOf, null);
 
   settings(".", `{ "git.detectWorktrees": false }`);
   assert.deepEqual((await list(".")).listed, ["main"]);
@@ -211,4 +212,25 @@ test("uses the git executable named in git.path", async (t) => {
   await repositories({ cwd: top });
   assert.ok(existsSync(calls));
   assert.match(await readFile(calls, "utf8"), /status --porcelain=v2/);
+});
+
+test("initialized submodules are nested under their repository", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("The local submodule path is a POSIX one.");
+    return;
+  }
+  const { repo, at, top, settings } = workspace(t);
+  repo("origin");
+  const git = (path: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "protocol.file.allow=always", "-c", "user.name=Ada", "-c", "user.email=ada@example.com", ...args], { cwd: at(path) });
+  git("origin", "commit", "--quiet", "--allow-empty", "--message=first");
+  repo("main");
+  git("main", "submodule", "add", "--quiet", "../origin", "packages/sub");
+  git("main", "commit", "--quiet", "--message=add submodule");
+  settings(".", `{ "git.detectSubmodules": true }`);
+
+  const submodule = (await repositories({ cwd: top })).repositories.find((repository) => repository.name === "sub");
+  assert.ok(submodule);
+  assert.equal(submodule.submoduleOf, at("main"));
+  assert.equal(submodule.worktreeOf, null);
 });
