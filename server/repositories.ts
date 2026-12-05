@@ -11,7 +11,7 @@
 // `scan` is adapted from traverseWorkspaceFolder in VS Code 1.142.0's extensions/git/src/model.ts.
 // Copyright (c) Microsoft Corporation. Licensed under the MIT License: https://github.com/microsoft/vscode/blob/1.142.0/LICENSE.txt
 
-import { existsSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readFile, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
@@ -76,32 +76,23 @@ async function scan(folder: string, depth: number, ignored: string[]): Promise<s
   return found;
 }
 
-/** The worktrees git lists for a repository; a bare repository has none to show. */
-async function worktreeRoots(root: string): Promise<string[]> {
+/** The worktrees git lists for a repository, and the main one they belong to. */
+async function worktreeRoots(root: string): Promise<{ path: string; bare: boolean }[]> {
   const out = await git(root, ["worktree", "list", "--porcelain"]);
-  const found: string[] = [];
+  const found: { path: string; bare: boolean }[] = [];
   let path: string | null = null;
   let bare = false;
   for (const line of out.split("\n")) {
     if (line.startsWith("worktree ")) {
-      if (path !== null && !bare) found.push(path);
+      if (path !== null) found.push({ path, bare });
       path = line.slice("worktree ".length);
       bare = false;
     } else if (line === "bare") {
       bare = true;
     }
   }
-  if (path !== null && !bare) found.push(path);
+  if (path !== null) found.push({ path, bare });
   return found;
-}
-
-/** Whether a root is a linked worktree: its `.git` is a file pointing at the main repository. */
-function isWorktree(root: string): boolean {
-  try {
-    return statSync(join(root, ".git")).isFile();
-  } catch {
-    return false;
-  }
 }
 
 export async function repositories({ cwd }: RpcInput<typeof repositoriesRpc>): Promise<RpcOutput<typeof repositoriesRpc>> {
@@ -118,10 +109,17 @@ export async function repositories({ cwd }: RpcInput<typeof repositoriesRpc>): P
   }
   for (const path of settings["git.ignoredRepositories"]) roots.delete(resolve(folder, path));
 
+  const worktreeOf = new Map<string, string>();
   if (settings["git.detectWorktrees"]) {
     for (const root of [...roots]) {
       try {
-        for (const worktree of await worktreeRoots(root)) add(worktree);
+        const worktrees = (await worktreeRoots(root)).filter((worktree) => !worktree.bare);
+        const main = worktrees[0]?.path;
+        if (!main) continue;
+        for (const worktree of worktrees) {
+          add(worktree.path);
+          if (worktree.path !== main) worktreeOf.set(worktree.path, main);
+        }
       } catch {
         // One repository git cannot read does not hide the others.
       }
@@ -134,7 +132,8 @@ export async function repositories({ cwd }: RpcInput<typeof repositoriesRpc>): P
   }
 
   const describe = async (root: string) => {
-    const name = isWorktree(root) ? `${basename(dirname(root))}/${basename(root)}` : basename(root);
+    const name = basename(root);
+    const parent = worktreeOf.get(root) ?? null;
     try {
       // An untracked file is a change, as it is to VS Code. Only whether there is one matters, so an
       // untracked folder is not looked into.
@@ -144,6 +143,7 @@ export async function repositories({ cwd }: RpcInput<typeof repositoriesRpc>): P
       return {
         root,
         name,
+        worktreeOf: parent,
         branch: status.branch,
         head: status.head,
         upstream: status.upstream,
@@ -156,7 +156,7 @@ export async function repositories({ cwd }: RpcInput<typeof repositoriesRpc>): P
       };
     } catch (error) {
       // One repository git cannot read does not hide the others: it is listed with why.
-      return { root, name, branch: null, head: null, upstream: null, ahead: 0, behind: 0, changed: false, staged: false, merging: false, failed: (error as Error).message };
+      return { root, name, worktreeOf: parent, branch: null, head: null, upstream: null, ahead: 0, behind: 0, changed: false, staged: false, merging: false, failed: (error as Error).message };
     }
   };
   const inside = (root: string) => root === folder || root.startsWith(folder + sep);

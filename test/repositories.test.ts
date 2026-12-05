@@ -46,7 +46,7 @@ test("the folder's own repository and those one level down", async (t) => {
 
   const [own] = (await repositories({ cwd: top })).repositories;
   // The repositories below are untracked folders to this one, and so changes.
-  assert.deepEqual(own, { root: top, name: top.slice(dirname(top).length + 1), branch: "main", head: null, upstream: null, ahead: 0, behind: 0, changed: true, staged: false, merging: false, failed: null });
+  assert.deepEqual(own, { root: top, name: top.slice(dirname(top).length + 1), worktreeOf: null, branch: "main", head: null, upstream: null, ahead: 0, behind: 0, changed: true, staged: false, merging: false, failed: null });
 });
 
 test("a repository git cannot read is listed with why, and does not hide the others", async (t) => {
@@ -188,7 +188,9 @@ test("worktrees are listed when git.detectWorktrees is on", async (t) => {
   assert.deepEqual((await list(".")).listed, ["main", join("deep", "wt")]);
   const [main, worktree] = (await repositories({ cwd: at(".") })).repositories;
   assert.equal(main.name, "main");
-  assert.equal(worktree.name, "deep/wt");
+  assert.equal(main.worktreeOf, null);
+  assert.equal(worktree.name, "wt");
+  assert.equal(worktree.worktreeOf, main.root);
 
   settings(".", `{ "git.detectWorktrees": false }`);
   assert.deepEqual((await list(".")).listed, ["main"]);
