@@ -30,7 +30,10 @@ const base = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1)
 
 /** The folder a worktree was made in, or the folders a submodule sits under, as VS Code shows it muted. */
 function secondary(repository: Repository, parent: Repository): string | null {
-  if (repository.worktreeOf) return `…/${base(parent.root)}`;
+  if (repository.worktreeOf) {
+    const folder = repository.root.replace(/[\\/]+$/, "").split(/[\\/]/).at(-2);
+    return folder ? `…/${folder}` : null;
+  }
   if (!repository.submoduleOf) return null;
   const relative = repository.root.slice(parent.root.length + 1).split(/[\\/]/);
   relative.pop();
